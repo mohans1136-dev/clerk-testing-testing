@@ -108,7 +108,7 @@ var Echo = {
             }
             return;
         }
-        if (typeof password !== 'string' || password.trim() === '') {
+        if (typeof password !== 'string' || password === '') {
             if (typeof errorCallback === 'function') {
                 errorCallback('Expected a non-empty password string argument.');
             }
@@ -181,6 +181,27 @@ var Echo = {
             }
         }
         exec(successCallback, errorCallback, 'Echo', 'startHostedAuth', [mode]);
+    },
+
+    /**
+     * Get a fresh Clerk session token (JWT) for the signed-in user.
+     * Send it to your server (e.g. "Authorization: Bearer <token>") and verify it there;
+     * never trust a userId sent from the app on its own.
+     * @param {Object|string} [options] - { template: 'name' } or the JWT template name
+     * @param {function} successCallback - Callback returning { status, token, sessionId }
+     * @param {function} errorCallback - Callback returning JSON error object
+     */
+    getToken: function (options, successCallback, errorCallback) {
+        var template = '';
+        if (typeof options === 'function') {
+            errorCallback = successCallback;
+            successCallback = options;
+        } else if (typeof options === 'string') {
+            template = options;
+        } else if (options && typeof options === 'object' && typeof options.template === 'string') {
+            template = options.template;
+        }
+        exec(successCallback, errorCallback, 'Echo', 'getToken', [template]);
     },
 
     /**

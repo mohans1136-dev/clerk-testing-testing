@@ -2,10 +2,10 @@
 <plugin xmlns="http://apache.org/cordova/ns/plugins/1.0"
         xmlns:android="http://schemas.android.com/apk/res/android"
         id="cordova-plugin-echo"
-        version="1.0.17">
+        version="1.0.18">
 
     <name>EchoPlugin</name>
-    <description>Cordova Android Echo Plugin written in Kotlin</description>
+    <description>Clerk authentication and shared sessions for Cordova / OutSystems (Android Kotlin, iOS Swift)</description>
     <license>Apache-2.0</license>
     <keywords>cordova,kotlin,android,outsystems,echo</keywords>
 
@@ -58,38 +58,39 @@
             <preference name="UseSwiftLanguageVersion" value="5.0" />
         </config-file>
 
-        <!-- Custom URL Scheme for Clerk Mobile SSO & Hosted Auth Redirection -->
-        <config-file target="*-Info.plist" parent="CFBundleURLTypes">
-            <array>
-                <dict>
-                    <key>CFBundleTypeRole</key>
-                    <string>Editor</string>
-                    <key>CFBundleURLName</key>
-                    <string>org.luvelo.dev.ClerkApp2</string>
-                    <key>CFBundleURLSchemes</key>
-                    <array>
-                        <string>org.luvelo.dev.ClerkApp2</string>
-                    </array>
-                </dict>
-            </array>
+        <!--
+            Plugin variables (set them per app in the OutSystems Extensibility Configuration):
+              CLERK_KEYCHAIN_GROUP    Keychain access group WITHOUT the App ID prefix. Must be the same in every
+                                      app that should share the Clerk session, and different per Clerk instance.
+              CLERK_KEYCHAIN_SERVICE  Keychain service name. Must be the same in every app that shares the session.
+            Hosted auth needs no URL scheme in Info.plist: ASWebAuthenticationSession catches <bundleId>://callback itself.
+        -->
+        <preference name="CLERK_KEYCHAIN_GROUP" default="org.luvelo.dev.shared" />
+        <preference name="CLERK_KEYCHAIN_SERVICE" default="com.luvelo.clerk.sharedservice" />
+
+        <config-file target="*-Info.plist" parent="ClerkKeychainAccessGroup">
+            <string>$CLERK_KEYCHAIN_GROUP</string>
+        </config-file>
+        <config-file target="*-Info.plist" parent="ClerkKeychainService">
+            <string>$CLERK_KEYCHAIN_SERVICE</string>
         </config-file>
 
-        <!-- Keychain Sharing Entitlements for OutSystems MABS Cloud Builds -->
+        <!-- Keychain Sharing entitlements for OutSystems MABS cloud builds -->
         <config-file target="**/Entitlements-Debug.plist" parent="keychain-access-groups">
             <array>
-                <string>$(AppIdentifierPrefix)org.luvelo.dev.shared</string>
+                <string>$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP</string>
             </array>
         </config-file>
 
         <config-file target="**/Entitlements-Release.plist" parent="keychain-access-groups">
             <array>
-                <string>$(AppIdentifierPrefix)org.luvelo.dev.shared</string>
+                <string>$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP</string>
             </array>
         </config-file>
 
         <config-file target="**/*.entitlements" parent="keychain-access-groups">
             <array>
-                <string>$(AppIdentifierPrefix)org.luvelo.dev.shared</string>
+                <string>$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP</string>
             </array>
         </config-file>
 

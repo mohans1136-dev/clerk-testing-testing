@@ -9,8 +9,9 @@ A production-ready **Cross-Platform Apache Cordova Plugin** providing native **C
 - 🔐 **Native Clerk Authentication:** Full support for `initializeClerk`, `signInWithPassword`, `signOut`, and `getCurrentUser`.
 - 🔄 **Cross-App Session Sharing (SSO):**
   - **Android:** Powered by Clerk Android SDK's `SharedSessionSyncConfig`.
-  - **iOS:** Powered by Apple **Keychain Sharing Access Groups** (`$(AppIdentifierPrefix)org.luvelo.dev.shared`) configured automatically for OutSystems MABS cloud builds.
-- 🛡️ **Dev Browser Cookie Auto-Healing:** Solves the iOS development instance `dev_browser_unauthenticated` error via automated cookie/token purging and transparent retries.
+  - **iOS:** Powered by Apple **Keychain Sharing Access Groups** (`$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP`), configured automatically for OutSystems MABS cloud builds.
+- 🔑 **Server-verifiable tokens:** `getToken()` returns a fresh Clerk session JWT for your server to verify.
+- 📱 **iOS native mode:** Uses Clerk's native device-token protocol (like the official iOS SDK). No cookies, no dev-browser token, and the OutSystems WebView data is never touched.
 - 📱 **OutSystems MABS 10+ Ready:** Supports Kotlin 2.0.21 on Android and Swift 5.0+ on iOS with zero Xcode or manual build steps required.
 
 ---
@@ -60,11 +61,53 @@ In your OutSystems Mobile / Reactive Application module:
 
 ---
 
-### Step 2: iOS Keychain Sharing for Sibling Apps
+### Step 2: Set the plugin variables (iOS)
 
-Both sibling apps (e.g. `ClerkApp1` and `ClerkApp2`) must:
-1. Install this plugin (which applies the `$(AppIdentifierPrefix)org.luvelo.dev.shared` entitlement via `plugin.xml`).
-2. Be signed with the **same Apple Developer Team ID** during the MABS build.
+Pass these per app in the Extensibility Configuration. Use the **same values in every app that should share the login**, and different values for each Clerk instance (dev vs prod):
+
+```json
+{
+    "plugin": {
+        "url": "https://github.com/mohans1136-dev/clerk-testing-testing.git#<tag-or-commit>",
+        "variables": [
+            { "name": "CLERK_KEYCHAIN_GROUP",   "value": "com.<company>.clerk.prod.shared" },
+            { "name": "CLERK_KEYCHAIN_SERVICE", "value": "com.<company>.clerk.prod" }
+        ]
+    }
+}
+```
+
+| Variable | Default (dev only) | Used for |
+|---|---|---|
+| `CLERK_KEYCHAIN_GROUP` | `org.luvelo.dev.shared` | Keychain access group, without the App ID prefix. The plugin adds `$(AppIdentifierPrefix)` to the entitlement and works out the prefix at runtime. |
+| `CLERK_KEYCHAIN_SERVICE` | `com.luvelo.clerk.sharedservice` | Keychain service name |
+
+All apps sharing the login must be signed by the **same Apple Developer Team**.
+
+---
+
+### Step 3: Mobile go-live checklist
+
+**Clerk Dashboard (same production instance as the web apps)**
+1. Native applications → enable the **Native API**.
+2. Add each iOS app: **App ID Prefix (Team ID) + Bundle ID**.
+3. Add each Android app: **package name + SHA-256 fingerprint** of the release signing key (Play App Signing key if you use Play App Signing).
+4. Allowed callbacks: iOS `<bundleId>://callback`, Android `clerk://<package-name>.callback`.
+5. Use the same `pk_live_…` key as the web apps (store it in a Site Property).
+6. Social / SSO providers (Microsoft, Google, Apple) have production credentials. Apple needs a Services ID + key.
+
+**iOS**
+1. Both apps in the same Apple Developer Team; distribution provisioning profiles uploaded to MABS.
+2. Same `CLERK_KEYCHAIN_GROUP` and `CLERK_KEYCHAIN_SERVICE` in both apps.
+3. After the first build, call `getKeychainAccessGroup()` in both apps: `accessGroup` must be identical and `sharedKeychainAvailable` must be `true`.
+
+**Android**
+1. Both apps signed with the **same certificate** (same Play *app signing* key, not just the same upload key).
+2. Same publishable key in both apps; call `initializeClerk(pk, true)` at app start.
+
+**OutSystems**
+1. Pin the plugin to a tag/commit.
+2. Server actions take the token from `getToken()` and verify it (Clerk JWKS, `exp`, `iss`, `azp`). Never trust a `userId` sent by the app on its own.
 
 ---
 
@@ -96,7 +139,7 @@ cordova.plugins.echo.initializeClerk(
 
 ### 2. `signInWithPassword(identifier, password, success, error)`
 
-Authenticates a user with email/username and password. Automatically stores the active session in shared storage/Keychain.
+Authenticates a user with email/username and password. Automatically stores the active session in shared storage/Keychain. If the account needs another step (MFA, SSO), the error callback gets `errorCode: "sign_in_incomplete"` and `signInStatus`; use `startHostedAuth` for those users.
 
 ```javascript
 cordova.plugins.echo.signInWithPassword(
@@ -118,7 +161,7 @@ cordova.plugins.echo.signInWithPassword(
 
 ### 3. `getCurrentUser(success, error)`
 
-Retrieves the currently authenticated user's session metadata and status.
+Retrieves the currently authenticated user's session metadata and status. On iOS the session is checked with Clerk on every call: `verified: true` means Clerk confirmed it; `offline: true` means Clerk could not be reached and cached data was returned.
 
 ```javascript
 cordova.plugins.echo.getCurrentUser(
@@ -179,9 +222,27 @@ cordova.plugins.echo.reloadFromSharedStorage(
 
 ---
 
-### 6. `getKeychainAccessGroup(success, error)`
+### 6. `getToken(options, success, error)`
 
-Returns the configured Keychain / Storage group identifier (`org.luvelo.dev.shared`).
+Returns a fresh Clerk session token (JWT, valid about 60 seconds) for the signed-in user. Call it right before each server call and verify it on the server.
+
+```javascript
+cordova.plugins.echo.getToken(
+    { template: "" }, // optional JWT template name
+    function(response) {
+        // response.token -> send as "Authorization: Bearer <token>"
+    },
+    function(error) {
+        // error.errorCode === "not_signed_in" -> show the sign-in screen
+    }
+);
+```
+
+---
+
+### 7. `getKeychainAccessGroup(success, error)`
+
+Returns the fully expanded Keychain access group (e.g. `ABCDE12345.com.company.clerk.prod.shared`), the service name, and `sharedKeychainAvailable` (iOS). Android returns a fixed value; it shares sessions through the Clerk SDK instead.
 
 ```javascript
 cordova.plugins.echo.getKeychainAccessGroup(
@@ -197,7 +258,7 @@ cordova.plugins.echo.getKeychainAccessGroup(
 
 ---
 
-### 7. `checkClerk(publishableKey, success, error)`
+### 8. `checkClerk(publishableKey, success, error)`
 
 Checks if the Clerk engine is available on the native runtime.
 
@@ -216,9 +277,9 @@ cordova.plugins.echo.checkClerk(
 
 ---
 
-### 8. `testConnection(publishableKey, success, error)`
+### 9. `testConnection(publishableKey, success, error)`
 
-Runs a network diagnostic test to verify backend connectivity to `api.clerk.com`.
+Runs a network diagnostic. iOS calls your Clerk Frontend API (`/v1/environment`); Android calls `api.clerk.com`.
 
 ```javascript
 cordova.plugins.echo.testConnection(
@@ -236,7 +297,7 @@ cordova.plugins.echo.testConnection(
 
 ---
 
-### 9. Utility Methods: `echo`, `echoAsync`, `add`
+### 10. Utility Methods: `echo`, `echoAsync`, `add`
 
 ```javascript
 // Synchronous Echo

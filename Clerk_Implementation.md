@@ -19,7 +19,7 @@ This document provides a comprehensive technical overview, implementation archit
    - [5. Cross-App Single Sign-On (SSO) Flow (`reloadFromSharedStorage`)](#5-cross-app-single-sign-on-sso-flow-reloadfromsharedstorage)
    - [6. Sign Out Flow (`signOut`)](#6-sign-out-flow-signout)
    - [7. Diagnostics & Connectivity Flow (`testConnection` / `checkClerk`)](#7-diagnostics--connectivity-flow-testconnection--checkclerk)
-5. [Auto-Healing on iOS (`dev_browser_unauthenticated`)](#5-auto-healing-on-ios-dev_browser_unauthenticated)
+5. [iOS native mode](#5-ios-native-mode-replaces-the-old-dev-browser-auto-healing)
 6. [OutSystems MABS Integration & Keychain Entitlements](#6-outsystems-mabs-integration--keychain-entitlements)
 
 ---
@@ -354,27 +354,9 @@ sequenceDiagram
 
 ---
 
-## 5. Auto-Healing on iOS (`dev_browser_unauthenticated`)
+## 5. iOS native mode (replaces the old dev-browser auto-healing)
 
-In development Clerk instances, session tokens are tied to a `_clerk_db_jwt` browser cookie/token. When a development session expires or a database resets, Clerk returns:
-
-```json
-{
-  "errors": [
-    {
-      "code": "dev_browser_unauthenticated",
-      "message": "Dev browser unauthenticated",
-      "long_message": "The development browser session has expired."
-    }
-  ]
-}
-```
-
-The iOS native engine handles this transparently via `purgeAllClerkCookies()`:
-1. Clears `clerk_dev_browser_jwt` from Keychain.
-2. Removes all cookies from `HTTPCookieStorage.shared`.
-3. Clears data from `WKWebsiteDataStore.default()`.
-4. Automatically retries the authentication request with a fresh state.
+Since version 1.0.18 the iOS engine uses Clerk's native protocol (`_is_native=true` plus a device token in the `Authorization` header), like the official iOS SDK. Native mode needs no `__clerk_db_jwt` dev-browser token, so the old `dev_browser_unauthenticated` recovery and the global cookie / `WKWebsiteDataStore` purge are gone. The plugin no longer touches WebView cookies or storage. See [IOS_Implementation.md](IOS_Implementation.md).
 
 ---
 
@@ -385,13 +367,13 @@ The plugin automatically configures the Apple Keychain Sharing Entitlements insi
 ```xml
 <config-file target="**/Entitlements-Debug.plist" parent="keychain-access-groups">
     <array>
-        <string>$(AppIdentifierPrefix)org.luvelo.dev.shared</string>
+        <string>$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP</string>
     </array>
 </config-file>
 
 <config-file target="**/Entitlements-Release.plist" parent="keychain-access-groups">
     <array>
-        <string>$(AppIdentifierPrefix)org.luvelo.dev.shared</string>
+        <string>$(AppIdentifierPrefix)$CLERK_KEYCHAIN_GROUP</string>
     </array>
 </config-file>
 ```

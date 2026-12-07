@@ -9,6 +9,7 @@ import com.clerk.api.Clerk
 import com.clerk.api.ClerkConfigurationOptions
 import com.clerk.api.SharedSessionSyncConfig
 import com.clerk.api.auth.HostedAuthMode
+import com.clerk.api.session.GetTokenOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,6 +86,11 @@ class Echo : CordovaPlugin() {
             "testConnection" -> {
                 val publishableKey = args.optString(0, "")
                 this.testConnection(publishableKey, callbackContext)
+                true
+            }
+            "getToken" -> {
+                val template = args.optString(0, "")
+                this.getToken(template, callbackContext)
                 true
             }
             "getKeychainAccessGroup" -> {
@@ -512,7 +518,7 @@ class Echo : CordovaPlugin() {
         }
 
         cordova.threadPool.execute {
-            Log.d(TAG, "signInWithPassword execution started for identifier: $id")
+            Log.d(TAG, "signInWithPassword execution started")
             val response = JSONObject()
 
             val isInit = try { Clerk.isInitialized.value } catch (t: Throwable) { false }
@@ -545,6 +551,16 @@ class Echo : CordovaPlugin() {
                         is com.clerk.api.network.serialization.ClerkResult.Success -> {
                             val signInData = result.value
                             val sessionId = signInData.createdSessionId
+                            if (signInData.status.name != "COMPLETE" || sessionId.isNullOrEmpty()) {
+                                Log.w(TAG, "signInWithPassword needs another step: ${signInData.status.name}")
+                                response.put("status", "error")
+                                response.put("errorCode", "sign_in_incomplete")
+                                response.put("message", "Sign-in needs another step (${signInData.status.name}). Use startHostedAuth for accounts with MFA or SSO.")
+                                response.put("signInStatus", signInData.status.name)
+                                response.put("signInId", signInData.id)
+                                callbackContext.error(response)
+                                return@runBlocking
+                            }
                             if (!sessionId.isNullOrEmpty()) {
                                 try {
                                     Clerk.auth.setActive(sessionId = sessionId)
@@ -683,6 +699,64 @@ class Echo : CordovaPlugin() {
                 response.put("status", "error")
                 response.put("message", "Failed to retrieve current user status: ${e.message}")
                 response.put("error", e.toString())
+                callbackContext.error(response)
+            }
+        }
+    }
+
+    /**
+     * Get a fresh session token (JWT) for the active session, to be verified by the server.
+     */
+    private fun getToken(template: String?, callbackContext: CallbackContext) {
+        cordova.threadPool.execute {
+            val response = JSONObject()
+            val isInit = try { Clerk.isInitialized.value } catch (t: Throwable) { false }
+            if (!isInit) {
+                response.put("status", "error")
+                response.put("errorCode", "clerk_not_initialized")
+                response.put("message", "Clerk SDK is not initialized. Please call initializeClerk(publishableKey) first.")
+                callbackContext.error(response)
+                return@execute
+            }
+
+            try {
+                runBlocking(Dispatchers.IO) {
+                    val options = GetTokenOptions(template = template?.takeIf { it.isNotBlank() })
+                    val result = withTimeoutOrNull(NETWORK_TIMEOUT_MS) {
+                        Clerk.auth.getToken(options)
+                    }
+
+                    if (result == null) {
+                        response.put("status", "error")
+                        response.put("errorCode", "network_error")
+                        response.put("message", "Token request timed out.")
+                        callbackContext.error(response)
+                        return@runBlocking
+                    }
+
+                    when (result) {
+                        is com.clerk.api.network.serialization.ClerkResult.Success -> {
+                            response.put("status", "success")
+                            response.put("token", result.value)
+                            response.put("sessionId", Clerk.session?.id ?: "")
+                            response.put("platform", "android")
+                            callbackContext.success(response)
+                        }
+                        is com.clerk.api.network.serialization.ClerkResult.Failure -> {
+                            val (errMessage, errCode) = extractClerkError(result)
+                            response.put("status", "error")
+                            response.put("errorCode", if (errCode.isNotEmpty()) errCode else "token_failed")
+                            response.put("message", errMessage)
+                            response.put("error", errMessage)
+                            callbackContext.error(response)
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "getToken Exception caught", e)
+                response.put("status", "error")
+                response.put("errorCode", "token_failed")
+                response.put("message", "Exception while getting token: ${e.message}")
                 callbackContext.error(response)
             }
         }
